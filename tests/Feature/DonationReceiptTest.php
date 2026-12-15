@@ -1,10 +1,8 @@
 <?php
 
-use App\Mail\DonationReceiptMail;
 use App\Models\Donation;
 use App\Models\DonationCategory;
 use App\Models\User;
-use Illuminate\Http\Client\Request;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Mail;
 use Illuminate\Support\Facades\URL;
@@ -24,19 +22,12 @@ it('shows portal descriptions and login buttons below the feature list', functio
         ->assertSee('bg-gold-500');
 });
 
-it('sends a signed digital receipt through Twilio when an admin verifies a donation', function () {
+it('makes the receipt available in the jamaah dashboard without sending email or WhatsApp', function () {
     Mail::fake();
-    config([
-        'services.twilio.account_sid' => 'AC-test',
-        'services.twilio.auth_token' => 'test-token',
-        'services.twilio.whatsapp_from' => 'whatsapp:+14155238886',
-        'services.twilio.whatsapp_content_sid' => 'HX-test',
-    ]);
-    Http::fake([
-        '*api.twilio.com/*' => Http::response(['sid' => 'SM-test'], 201),
-    ]);
+    Http::fake();
 
     $admin = User::factory()->create(['role' => 'admin']);
+    $jamaah = User::factory()->create(['email' => 'jamaah@example.test']);
     $category = DonationCategory::create(['name' => 'Infaq', 'slug' => 'infaq']);
     $donation = Donation::create([
         'donation_category_id' => $category->id,
@@ -50,52 +41,19 @@ it('sends a signed digital receipt through Twilio when an admin verifies a donat
     $this->actingAs($admin)
         ->patch(route('donations.updateStatus', $donation), ['status' => 'verified'])
         ->assertRedirect()
-        ->assertSessionHas('success');
+        ->assertSessionHas('success', 'Status infaq diperbarui. Kwitansi tersedia di dashboard jamaah dengan email yang sama.');
 
     $donation->refresh();
-    expect($donation->receipt_number)->toMatch('/^INF-/')
-        ->and($donation->receipt_sent_at)->not->toBeNull()
-        ->and($donation->receipt_email_sent_at)->not->toBeNull();
+    expect($donation->status)->toBe('verified')
+        ->and($donation->receipt_number)->toMatch('/^INF-/');
+    Mail::assertNothingOutgoing();
+    Http::assertNothingSent();
 
-    Mail::assertSent(DonationReceiptMail::class, function (DonationReceiptMail $mail): bool {
-        $attachments = $mail->attachments();
-
-        return $mail->hasTo('jamaah@example.test')
-            && str_contains($mail->receiptUrl, 'signature=')
-            && count($attachments) === 1
-            && $attachments[0]->mime === 'application/pdf'
-            && str_ends_with($attachments[0]->as, '.pdf');
-    });
-
-    Http::assertSent(fn (Request $request): bool => $request['To'] === 'whatsapp:+628123456789'
-        && $request['From'] === 'whatsapp:+14155238886'
-        && $request['ContentSid'] === 'HX-test'
-        && str_contains($request['ContentVariables'], $donation->receipt_number));
-});
-
-it('sends the receipt email even when WhatsApp cannot be delivered', function () {
-    Mail::fake();
-
-    $admin = User::factory()->create(['role' => 'admin']);
-    $category = DonationCategory::create(['name' => 'Infaq', 'slug' => 'infaq']);
-    $donation = Donation::create([
-        'donation_category_id' => $category->id,
-        'donor_name' => 'Jamaah Test',
-        'donor_email' => 'jamaah@example.test',
-        'amount' => 50000,
-        'payment_method' => 'qris',
-    ]);
-
-    $this->actingAs($admin)
-        ->patch(route('donations.updateStatus', $donation), ['status' => 'verified'])
-        ->assertRedirect()
-        ->assertSessionHas('warning');
-
-    $donation->refresh();
-    expect($donation->receipt_email_sent_at)->not->toBeNull()
-        ->and($donation->receipt_sent_at)->toBeNull();
-
-    Mail::assertSent(DonationReceiptMail::class, fn (DonationReceiptMail $mail): bool => $mail->hasTo('jamaah@example.test'));
+    $this->actingAs($jamaah)
+        ->get(route('dashboard'))
+        ->assertOk()
+        ->assertSee('Lihat kwitansi')
+        ->assertSee(route('donations.receipt', $donation), false);
 });
 
 it('only displays a verified donation receipt through a valid signed URL', function () {

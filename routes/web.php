@@ -125,8 +125,6 @@ Route::middleware(['auth', 'admin'])->group(function () {
     Route::delete('/admin/infaq/{donation}', [DonationController::class, 'destroy'])
         ->name('donations.destroy');
 
-    Route::post('/admin/infaq/{donation}/receipt', [DonationController::class, 'sendReceipt'])
-        ->name('donations.sendReceipt');
 });
 
 

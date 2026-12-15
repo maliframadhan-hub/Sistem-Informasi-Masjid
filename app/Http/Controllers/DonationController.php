@@ -2,24 +2,15 @@
 
 namespace App\Http\Controllers;
 
-use App\Mail\DonationReceiptMail;
 use App\Models\Donation;
 use App\Models\DonationCategory;
 use Carbon\Carbon;
-use Dompdf\Exception as DomPdfException;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Collection;
-use Illuminate\Http\Client\ConnectionException;
-use Illuminate\Http\Client\RequestException;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
-use Illuminate\Support\Facades\Http;
-use Illuminate\Support\Facades\Log;
-use Illuminate\Support\Facades\Mail;
-use Illuminate\Support\Facades\Schema;
 use Illuminate\Support\Facades\URL;
 use Symfony\Component\HttpFoundation\StreamedResponse;
-use Symfony\Component\Mailer\Exception\TransportExceptionInterface;
 
 class DonationController extends Controller
 {
@@ -82,17 +73,13 @@ class DonationController extends Controller
             'status' => 'required|in:pending,verified,rejected',
         ]);
 
-        $wasVerified = $donation->status === 'verified';
         $donation->update($validated);
 
-        if ($validated['status'] === 'verified' && ! $wasVerified) {
-            return $this->deliverReceipt($donation);
-        }
+        $message = $validated['status'] === 'verified'
+            ? 'Status infaq diperbarui. Kwitansi tersedia di dashboard jamaah dengan email yang sama.'
+            : 'Status sumbangan diperbarui.';
 
-        return redirect()->back()->with(
-            'success',
-            'Status sumbangan diperbarui.'
-        );
+        return redirect()->back()->with('success', $message);
     }
 
     public function destroy(Donation $donation)
@@ -103,13 +90,6 @@ class DonationController extends Controller
             ->with('success', 'Riwayat infaq jamaah berhasil dihapus.');
     }
 
-    public function sendReceipt(Donation $donation)
-    {
-        abort_unless($donation->status === 'verified', 404);
-
-        return $this->deliverReceipt($donation);
-    }
-
     public function receipt(Donation $donation)
     {
         abort_unless($donation->status === 'verified', 404);
@@ -117,123 +97,6 @@ class DonationController extends Controller
         $donation->loadMissing('category');
 
         return view('donations.receipt', compact('donation'));
-    }
-
-    private function deliverReceipt(Donation $donation)
-    {
-        $donation->loadMissing('category');
-
-        $receiptUrl = URL::temporarySignedRoute(
-            'donations.receipt',
-            now()->addYear(),
-            ['donation' => $donation]
-        );
-        $accountSid = config('services.twilio.account_sid');
-        $authToken = config('services.twilio.auth_token');
-        $whatsappFrom = config('services.twilio.whatsapp_from');
-        $contentSid = config('services.twilio.whatsapp_content_sid');
-        $sentChannels = [];
-        $deliveryErrors = [];
-
-        if (! $donation->donor_email) {
-            $deliveryErrors[] = 'Alamat email jamaah belum tersedia.';
-        } elseif (config('mail.default') === 'log') {
-            $deliveryErrors[] = 'Email belum dikirim karena MAIL_MAILER masih menggunakan log. Konfigurasikan SMTP terlebih dahulu.';
-        } else {
-            try {
-                Mail::to($donation->donor_email)->send(new DonationReceiptMail($donation, $receiptUrl));
-
-                if (Schema::hasColumn('donations', 'receipt_email_sent_at')) {
-                    $donation->forceFill(['receipt_email_sent_at' => now()])->save();
-                }
-
-                $sentChannels[] = 'Gmail';
-            } catch (DomPdfException|TransportExceptionInterface|\InvalidArgumentException $exception) {
-                Log::error('Email receipt delivery failed.', [
-                    'donation_id' => $donation->id,
-                    'exception' => $exception,
-                ]);
-
-                $deliveryErrors[] = 'Email gagal dikirim. Periksa konfigurasi SMTP.';
-            }
-        }
-
-        if (! $donation->donor_phone) {
-            $deliveryErrors[] = 'Nomor WhatsApp jamaah belum tersedia.';
-        } elseif (! $accountSid || ! $authToken || ! $whatsappFrom || ! $contentSid) {
-            $deliveryErrors[] = 'WhatsApp belum dikirim karena konfigurasi Twilio belum lengkap.';
-        } else {
-            try {
-                $recipient = $this->whatsappRecipient($donation->donor_phone);
-
-                Http::asForm()
-                    ->withBasicAuth($accountSid, $authToken)
-                    ->timeout(15)
-                    ->post("https://api.twilio.com/2010-04-01/Accounts/{$accountSid}/Messages.json", [
-                        'From' => $whatsappFrom,
-                        'To' => $recipient,
-                        'ContentSid' => $contentSid,
-                        'ContentVariables' => json_encode([
-                            '1' => $donation->donor_name,
-                            '2' => $donation->receipt_number,
-                            '3' => 'Rp '.number_format((float) $donation->amount, 0, ',', '.'),
-                            '4' => $donation->category->name ?? 'Infaq',
-                            '5' => $donation->donated_at->format('d-m-Y H:i'),
-                            '6' => $receiptUrl,
-                        ], JSON_THROW_ON_ERROR),
-                    ])
-                    ->throw();
-
-                if (Schema::hasColumn('donations', 'receipt_sent_at')) {
-                    $donation->forceFill(['receipt_sent_at' => now()])->save();
-                }
-
-                $sentChannels[] = 'WhatsApp';
-            } catch (ConnectionException|RequestException|\InvalidArgumentException|\JsonException $exception) {
-                Log::error('WhatsApp receipt delivery failed.', [
-                    'donation_id' => $donation->id,
-                    'exception' => $exception,
-                ]);
-
-                $deliveryErrors[] = 'WhatsApp gagal dikirim. Periksa konfigurasi atau koneksi Twilio.';
-            }
-        }
-
-        if ($sentChannels && $deliveryErrors) {
-            return redirect()->back()->with(
-                'warning',
-                'Kwitansi berhasil dikirim ke '.implode(' dan ', $sentChannels).', tetapi '.implode(' ', $deliveryErrors)
-            );
-        }
-
-        if ($sentChannels) {
-            return redirect()->back()->with('success', 'Kwitansi berhasil dikirim ke '.implode(' dan ', $sentChannels).'.');
-        }
-
-        return redirect()->back()->with('error', 'Kwitansi belum berhasil dikirim. '.implode(' ', $deliveryErrors));
-    }
-
-    private function whatsappRecipient(string $phone): string
-    {
-        if (preg_match('/^[+\d\s().-]+$/', $phone) !== 1) {
-            throw new \InvalidArgumentException('Nomor WhatsApp donatur tidak valid.');
-        }
-
-        $digits = preg_replace('/\D+/', '', $phone);
-
-        if (str_starts_with($digits, '00')) {
-            $digits = substr($digits, 2);
-        } elseif (str_starts_with($digits, '0')) {
-            $digits = '62'.substr($digits, 1);
-        } elseif (str_starts_with($digits, '8')) {
-            $digits = '62'.$digits;
-        }
-
-        if (preg_match('/^[1-9]\d{7,14}$/', $digits) !== 1) {
-            throw new \InvalidArgumentException('Nomor WhatsApp donatur tidak valid.');
-        }
-
-        return 'whatsapp:+'.$digits;
     }
 
     // Dashboard Admin

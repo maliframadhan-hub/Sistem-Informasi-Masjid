@@ -94,15 +94,9 @@
                             <dd class="mt-1 break-words text-sm text-gray-900">{{ $donation->receipt_number ?: '-' }}</dd>
                         </div>
                         <div class="min-w-0 py-4 sm:border-b sm:border-gray-200">
-                            <dt class="text-sm text-gray-500">Status email</dt>
+                            <dt class="text-sm text-gray-500">Akses kwitansi</dt>
                             <dd class="mt-1 break-words text-sm text-gray-900">
-                                {{ $donation->receipt_email_sent_at ? 'Email dikirim pada '.$donation->receipt_email_sent_at->format('d M Y, H:i') : 'Belum terkirim' }}
-                            </dd>
-                        </div>
-                        <div class="min-w-0 py-4 sm:border-b sm:border-gray-200">
-                            <dt class="text-sm text-gray-500">Status WhatsApp</dt>
-                            <dd class="mt-1 break-words text-sm text-gray-900">
-                                {{ $donation->receipt_sent_at ? 'Pengiriman diterima Twilio pada '.$donation->receipt_sent_at->format('d M Y, H:i') : 'Belum terkirim' }}
+                                Tersedia di dashboard jamaah dengan email yang sama dengan data donatur.
                             </dd>
                         </div>
                     @endif
@@ -117,12 +111,7 @@
                         <a href="{{ $receiptUrl }}" target="_blank" rel="noopener" class="text-sm font-medium text-masjid-700 hover:text-masjid-900">
                             Lihat / cetak kwitansi digital
                         </a>
-                        <form method="POST" action="{{ route('donations.sendReceipt', $donation) }}">
-                            @csrf
-                            <button type="submit" class="inline-flex min-h-10 w-full items-center justify-center rounded-md bg-masjid-700 px-4 py-2 text-sm font-medium text-white hover:bg-masjid-800 focus:outline-none focus:ring-2 focus:ring-gold-500 focus:ring-offset-2 sm:w-auto">
-                                {{ $donation->receipt_email_sent_at || $donation->receipt_sent_at ? 'Kirim ulang kwitansi' : 'Kirim kwitansi' }} ke Gmail & WhatsApp
-                            </button>
-                        </form>
+                        <p class="text-sm text-gray-600">Kwitansi dapat dibuka jamaah dari dashboard setelah login.</p>
                     </div>
                 @endif
 

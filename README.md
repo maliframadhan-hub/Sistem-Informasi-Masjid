@@ -21,46 +21,50 @@ Laravel is a web application framework with expressive, elegant syntax. We belie
 
 Laravel is accessible, powerful, and provides tools required for large, robust applications.
 
-## Kwitansi Digital via WhatsApp dan Email
+## Deploy dengan Docker
 
-Kwitansi dibuat ketika pengurus memverifikasi infaq. Aplikasi mengirim pesan WhatsApp
-melalui Twilio dan menyertakan tautan kwitansi yang dapat dicetak atau disimpan sebagai PDF.
-Nomor WhatsApp wajib diisi saat mencatat infaq. Tautan kwitansi bertanda tangan dan berlaku
-selama satu tahun.
+Deployment menggunakan Docker Compose, Apache/PHP 8.3, dan MySQL 8.4. Jangan unggah
+`.env` ke Git atau image Docker; file tersebut berisi konfigurasi dan rahasia.
 
-Lengkapi nilai berikut pada `.env` menggunakan kredensial akun Twilio Anda:
+1. Salin `.env.example` menjadi `.env`, lalu isi `APP_KEY`, `APP_URL` (URL HTTPS publik),
+   `DOCKER_DB_PASSWORD`, dan `DOCKER_DB_ROOT_PASSWORD` dengan nilai yang aman. Opsional:
+   atur `DOCKER_DB_DATABASE`, `DOCKER_DB_USERNAME`, atau `APP_PORT`. Variabel database
+   Docker ini terpisah dari konfigurasi database lokal. Buat key aplikasi menggunakan:
 
-- `TWILIO_ACCOUNT_SID` dan `TWILIO_AUTH_TOKEN`
-- `TWILIO_WHATSAPP_FROM` dalam format `whatsapp:+<nomor pengirim>`
-- `TWILIO_WHATSAPP_CONTENT_SID` untuk template WhatsApp yang telah disetujui
+   ```sh
+   docker run --rm php:8.3-cli php -r "echo 'base64:'.base64_encode(random_bytes(32)).PHP_EOL;"
+   ```
 
-Kwitansi juga dikirim ke alamat email jamaah pada data infaq. Untuk menggunakan Gmail,
-aktifkan verifikasi 2 langkah pada akun pengirim lalu buat **App Password**. Simpan
-konfigurasi SMTP berikut di `.env` (gunakan App Password, bukan password Gmail biasa):
+2. Bangun dan jalankan container:
 
-```dotenv
-MAIL_MAILER=smtp
-MAIL_HOST=smtp.gmail.com
-MAIL_PORT=587
-MAIL_SCHEME=tls
-MAIL_USERNAME=alamat-pengirim@gmail.com
-MAIL_PASSWORD=password-aplikasi-gmail
-MAIL_FROM_ADDRESS=alamat-pengirim@gmail.com
-MAIL_FROM_NAME="Masjid Ar-Raudhah"
-```
+   ```sh
+   docker compose up -d --build
+   ```
 
-Setelah mengubah `.env`, jalankan `php artisan config:clear` dan `php artisan migrate`.
-Email berisi ringkasan transaksi, lampiran PDF kwitansi, dan tautan aman untuk membuka
-kwitansi. Email jamaah wajib diisi saat transaksi dibuat. Status pengiriman Gmail dan
-WhatsApp tercatat terpisah; pengurus dapat mencoba kembali dari halaman detail infaq.
+3. Jalankan migrasi, isi kategori awal, dan siapkan tautan storage:
 
-Template Twilio harus menggunakan enam variabel berurutan: nama jamaah, nomor kwitansi,
-nominal, kategori, tanggal infaq, dan tautan kwitansi. Pastikan `APP_URL` di `.env`
-menggunakan alamat HTTPS publik yang dapat dibuka jamaah, bukan `localhost`.
-Jika pengiriman gagal, pengurus dapat mengirim ulang dari halaman detail infaq.
+   ```sh
+   docker compose exec app php artisan migrate --force
+   docker compose exec app php artisan db:seed --class=DonationCategorySeeder --force
+   docker compose exec app php artisan storage:link
+   docker compose exec app php artisan optimize
+   ```
 
-Contoh isi template: `Infaq Anda telah diverifikasi, {{1}}. Kwitansi {{2}} sebesar
-{{3}} untuk kategori {{4}} pada {{5}} dapat dibuka di {{6}}.`
+Aplikasi tersedia pada port `8080` secara default (ubah dengan `APP_PORT`). Untuk
+produksi, arahkan reverse proxy HTTPS ke port aplikasi dan gunakan URL publik yang
+sesuai pada `APP_URL`. Database MySQL dan file storage aplikasi disimpan dalam Docker
+volumes. Buat backup berkala; jangan gunakan `docker compose down -v` kecuali memang
+ingin menghapus data persisten tersebut.
+
+## Kwitansi Digital di Dashboard Jamaah
+
+Kwitansi tersedia di dashboard jamaah setelah pengurus memverifikasi infaq. Kwitansi
+tidak dikirim melalui email atau WhatsApp. Jamaah perlu masuk menggunakan akun dengan
+alamat email yang sama dengan email pada data infaq, lalu memilih **Lihat kwitansi**
+pada bagian riwayat infaq. Kwitansi dapat dicetak atau disimpan sebagai PDF.
+
+Tautan kwitansi bertanda tangan dan berlaku selama satu tahun. Pengiriman kwitansi
+melalui SMTP atau Twilio tidak diperlukan.
 
 ## API Infaq untuk Postman
 
