@@ -37,7 +37,6 @@ RUN apt-get update \
         pdo_mysql \
         simplexml \
         xml \
-        xmlreader \
         xmlwriter \
         zip \
     && a2enmod headers rewrite \
